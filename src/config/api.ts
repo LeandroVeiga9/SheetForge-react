@@ -1,16 +1,25 @@
 /**
  * Configuração central da API.
  *
- * O backend é a API Rails separada (SheetForge-api), que roda na porta 3000.
+ * Para alternar entre a API local e a de produção, mude APENAS `USE_LOCAL`:
+ *   - USE_LOCAL = true  → usa LOCAL_URL (desenvolvimento na sua rede)
+ *   - USE_LOCAL = false → usa PROD_URL (Render)
  *
- * IMPORTANTE (Expo): no celular/emulador "localhost" aponta para o próprio
- * dispositivo, não para o seu Mac. Use o IP da máquina na rede local.
- *   - Simulador iOS:        http://localhost:3000 funciona
- *   - Celular / emulador:   use o IP da máquina, ex. http://192.168.1.111:3000
- *     (ajuste conforme o IP atual da sua máquina na rede)
+ * LOCAL (Expo): no celular/emulador "localhost" aponta para o próprio
+ * dispositivo, não para o seu Mac — use o IP da máquina na rede local
+ * (confirme com `ipconfig getifaddr en0`).
+ *
+ * PROD: no plano free do Render o serviço "dorme" após inatividade; a primeira
+ * requisição pode levar ~30s para acordar — por isso o timeout é mais alto.
  */
+
+// 👉 Troque para `true` para usar a API local; `false` para produção.
+const USE_LOCAL = false;
+
+const LOCAL_URL = 'http://192.168.1.111:3000';
+const PROD_URL = 'https://sheetforge-api.onrender.com';
+
 export const API_CONFIG = {
-  // Troque para o IP da sua máquina ao testar em dispositivo físico/emulador.
-  BASE_URL: 'http://192.168.1.111:3000',
-  TIMEOUT_MS: 15000,
+  BASE_URL: USE_LOCAL ? LOCAL_URL : PROD_URL,
+  TIMEOUT_MS: USE_LOCAL ? 15000 : 45000,
 } as const;

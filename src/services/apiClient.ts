@@ -1,6 +1,9 @@
 import { API_CONFIG } from '../config/api';
 import { notifyUnauthorized, requestTokenRefresh } from './authEvents';
 
+// LOG TEMPORÁRIO: mostra a URL base que o app está realmente usando.
+console.log('[apiClient] BASE_URL em uso =', API_CONFIG.BASE_URL);
+
 /** Erro padronizado das chamadas à API. */
 export class ApiError extends Error {
   constructor(message: string, public status?: number) {
@@ -94,6 +97,14 @@ export async function apiRequest<T>(
     if (err instanceof Error && err.name === 'AbortError') {
       throw new ApiError('Tempo de conexão esgotado. Tente novamente.');
     }
+    // LOG TEMPORÁRIO DE DIAGNÓSTICO — remover depois de resolver a conexão.
+    console.log('[apiClient] falha de rede', {
+      url: `${API_CONFIG.BASE_URL}${path}`,
+      method,
+      errorName: (err as any)?.name,
+      errorMessage: (err as any)?.message,
+      error: String(err),
+    });
     throw new ApiError('Não foi possível conectar à API. Verifique sua conexão.');
   } finally {
     clearTimeout(timeout);
