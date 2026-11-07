@@ -15,6 +15,7 @@ import { characterService } from '../services/characterService';
 import { rulesService } from '../services/rulesService';
 import { ApiError } from '../services/apiClient';
 import type { Character } from '../types/character';
+import type { CharacterSpell } from '../types/character';
 import type { Equipment } from '../types/rules';
 
 const ABILITY_ORDER = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
@@ -244,6 +245,20 @@ export default function CharacterSheetScreen({ route, navigation }: any) {
 
   const d = character.derived;
   const spellLevels = Object.keys(d.spell_slots)
+    .map(Number)
+    .sort((a, b) => a - b);
+
+  // Truques (nível 0) e magias (nível >= 1) do personagem, agrupados por nível.
+  const cantrips = character.spells.filter((s) => s.level === 0);
+  const leveledSpells = character.spells.filter((s) => s.level > 0);
+  const spellsByLevel = leveledSpells.reduce<Record<number, typeof leveledSpells>>(
+    (acc, s) => {
+      (acc[s.level] ??= []).push(s);
+      return acc;
+    },
+    {}
+  );
+  const spellGroupLevels = Object.keys(spellsByLevel)
     .map(Number)
     .sort((a, b) => a - b);
 
@@ -566,6 +581,45 @@ export default function CharacterSheetScreen({ route, navigation }: any) {
         </View>
       )}
 
+      {/* Truques e Magias (lista completa do personagem) */}
+      {character.spells.length > 0 && (
+        <>
+          <Text style={styles.section}>Truques e Magias</Text>
+
+          {cantrips.length > 0 && (
+            <>
+              <Text style={styles.spellGroupLabel}>Truques</Text>
+              <View style={styles.lineWrap}>
+                {cantrips.map((s) => (
+                  <SpellRow
+                    key={s.id}
+                    spell={s}
+                    open={expanded === `spell-${s.id}`}
+                    onToggle={() => toggleExpanded(`spell-${s.id}`)}
+                  />
+                ))}
+              </View>
+            </>
+          )}
+
+          {spellGroupLevels.map((lvl) => (
+            <React.Fragment key={`spell-group-${lvl}`}>
+              <Text style={styles.spellGroupLabel}>Nível {lvl}</Text>
+              <View style={styles.lineWrap}>
+                {spellsByLevel[lvl].map((s) => (
+                  <SpellRow
+                    key={s.id}
+                    spell={s}
+                    open={expanded === `spell-${s.id}`}
+                    onToggle={() => toggleExpanded(`spell-${s.id}`)}
+                  />
+                ))}
+              </View>
+            </React.Fragment>
+          ))}
+        </>
+      )}
+
       {/* Características raciais */}
       {character.racial_traits.length > 0 && (
         <>
@@ -657,6 +711,74 @@ function StatBox({ label, value }: { label: string; value: string }) {
     <View style={styles.statBox}>
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+// Linha de magia: título (nome + nível/escola) + chevron; expande para mostrar
+// tempo de conjuração, alcance, duração, componentes e descrição.
+function SpellRow({
+  spell,
+  open,
+  onToggle,
+}: {
+  spell: CharacterSpell;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const levelLabel = spell.level === 0 ? 'Truque' : `Nível ${spell.level}`;
+  const schoolLabel = spell.school ? ` · ${spell.school}` : '';
+  const comps = [
+    spell.components.verbal ? 'V' : null,
+    spell.components.somatic ? 'S' : null,
+    spell.components.material ? 'M' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const tags = [
+    spell.concentration ? 'Concentração' : null,
+    spell.ritual ? 'Ritual' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <View>
+      <Pressable style={styles.expandRow} onPress={onToggle}>
+        <View style={styles.spellMain}>
+          <Text style={styles.lineLabel}>{spell.name}</Text>
+          <Text style={styles.spellMeta}>
+            {levelLabel}
+            {schoolLabel}
+          </Text>
+        </View>
+        <Text style={styles.chevron}>{open ? '▾' : '▸'}</Text>
+      </Pressable>
+      {open && (
+        <View style={styles.spellDetail}>
+          {spell.casting_time != null && (
+            <Text style={styles.spellAttr}>Conjuração: {spell.casting_time}</Text>
+          )}
+          {spell.range != null && (
+            <Text style={styles.spellAttr}>Alcance: {spell.range}</Text>
+          )}
+          {spell.duration != null && (
+            <Text style={styles.spellAttr}>Duração: {spell.duration}</Text>
+          )}
+          {comps.length > 0 && (
+            <Text style={styles.spellAttr}>
+              Componentes: {comps}
+              {spell.components.material_description
+                ? ` (${spell.components.material_description})`
+                : ''}
+            </Text>
+          )}
+          {tags.length > 0 && <Text style={styles.spellAttr}>{tags}</Text>}
+          <Text style={styles.expandBody}>
+            {spell.description || 'Sem descrição disponível.'}
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -825,6 +947,22 @@ const styles = StyleSheet.create({
   },
   rowRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   chevron: { fontSize: 14, color: '#999' },
+  spellGroupLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#8e44ad',
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  spellMain: { flex: 1, paddingRight: 10 },
+  spellMeta: { fontSize: 12, color: '#777', marginTop: 2 },
+  spellDetail: { paddingBottom: 8 },
+  spellAttr: {
+    fontSize: 12,
+    color: '#555',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+  },
   expandBody: {
     fontSize: 13,
     color: '#555',

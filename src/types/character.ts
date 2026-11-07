@@ -98,6 +98,26 @@ export interface CharacterItemRef {
   equipped: boolean;
 }
 
+// Magia do personagem, com dados completos para exibição na ficha.
+export interface CharacterSpell {
+  id: number;
+  name: string;
+  level: number;
+  school: string | null;
+  casting_time: string | null;
+  range: string | null;
+  duration: string | null;
+  components: {
+    verbal: boolean;
+    somatic: boolean;
+    material: boolean;
+    material_description: string | null;
+  };
+  ritual: boolean;
+  concentration: boolean;
+  description: string | null;
+}
+
 export interface Character {
   id: number;
   name: string;
@@ -117,6 +137,7 @@ export interface Character {
   death_save_successes: number;
   death_save_failures: number;
   spell_ids: number[];
+  spells: CharacterSpell[];
   feat_ids: number[];
   skill_ids: number[];
   language_ids: number[];
