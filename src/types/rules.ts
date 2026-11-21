@@ -23,9 +23,18 @@ export interface Race {
   subraces: SubraceSummary[];
 }
 
+export interface SubclassFeature {
+  level: number;
+  name: string;
+  description: string | null;
+}
+
 export interface SubclassSummary {
   id: number;
   name: string;
+  // Conjuração concedida pela subclasse (ex.: Eldritch Knight); null se não conjura.
+  spellcasting: Spellcasting | null;
+  features: SubclassFeature[];
 }
 
 export interface SkillOption {
@@ -45,6 +54,12 @@ export interface Spellcasting {
   ability: string;
   prepared: boolean;
   half_caster: boolean;
+  // Classe de onde saem as magias (a própria classe, ou ex.: Wizard p/ Eldritch Knight).
+  spell_list_class_id: number;
+  // Só em conjuração vinda de subclasse: a maioria das magias deve ser destas
+  // escolas; +1 pode ser de qualquer escola em cada nível de unrestricted_levels.
+  restricted_schools?: string[];
+  unrestricted_levels?: number[];
   levels: SpellcastingLevel[];
 }
 

@@ -148,11 +148,26 @@ export const characterService = {
       temp_hp: number;
       death_save_successes: number;
       death_save_failures: number;
+      copper: number;
+      silver: number;
+      gold: number;
+      resources_spent: Record<string, number>;
+      spell_slots_spent: Record<string, number>;
     }>
   ): Promise<Character> {
     return apiRequest<Character>(`/characters/${id}/state`, {
       method: 'PATCH',
       body: state,
+      token,
+    });
+  },
+
+  // POST /characters/:id/rest — descanso curto ("short") ou longo ("long"):
+  // recupera recursos de classe e espaços de magia gastos.
+  rest(token: string, id: number, type: 'short' | 'long'): Promise<Character> {
+    return apiRequest<Character>(`/characters/${id}/rest`, {
+      method: 'POST',
+      body: { type },
       token,
     });
   },

@@ -6,18 +6,22 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../services/authService';
+import { useStyles } from '../theme/ThemeContext';
+import ThemedTextInput from '../theme/ThemedTextInput';
+import Text from '../theme/ThemedText';
+import ThemeToggle from '../theme/ThemeToggle';
+import type { Colors } from '../theme/colors';
 
 type Mode = 'login' | 'register';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AuthScreen() {
+  const styles = useStyles(createStyles);
   const { login, register } = useAuth();
 
   const [mode, setMode] = useState<Mode>('login');
@@ -87,6 +91,9 @@ export default function AuthScreen() {
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={styles.toggleWrap}>
+          <ThemeToggle />
+        </View>
         <Text style={styles.title}>SheetForge</Text>
         <Text style={styles.subtitle}>
           {isLogin ? 'Entrar na sua conta' : 'Criar uma nova conta'}
@@ -95,7 +102,7 @@ export default function AuthScreen() {
         {!isLogin && (
           <View style={styles.field}>
             <Text style={styles.label}>Nome</Text>
-            <TextInput
+            <ThemedTextInput
               style={styles.input}
               value={name}
               onChangeText={setName}
@@ -108,7 +115,7 @@ export default function AuthScreen() {
 
         <View style={styles.field}>
           <Text style={styles.label}>E-mail</Text>
-          <TextInput
+          <ThemedTextInput
             style={styles.input}
             value={email}
             onChangeText={setEmail}
@@ -122,7 +129,7 @@ export default function AuthScreen() {
 
         <View style={styles.field}>
           <Text style={styles.label}>Senha</Text>
-          <TextInput
+          <ThemedTextInput
             style={styles.input}
             value={password}
             onChangeText={setPassword}
@@ -135,7 +142,7 @@ export default function AuthScreen() {
         {!isLogin && (
           <View style={styles.field}>
             <Text style={styles.label}>Confirmar senha</Text>
-            <TextInput
+            <ThemedTextInput
               style={styles.input}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
@@ -174,14 +181,15 @@ export default function AuthScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (c: Colors) => StyleSheet.create({
   flex: { flex: 1 },
   container: {
     flexGrow: 1,
     justifyContent: 'center',
     padding: 24,
-    backgroundColor: '#fff',
+    backgroundColor: c.bg,
   },
+  toggleWrap: { position: 'absolute', top: 56, right: 24 },
   title: {
     fontSize: 32,
     fontWeight: 'bold',
@@ -191,37 +199,37 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 16,
     textAlign: 'center',
-    color: '#555',
+    color: c.textSecondary,
     marginBottom: 32,
   },
   field: { marginBottom: 16 },
-  label: { fontSize: 14, marginBottom: 6, color: '#333' },
+  label: { fontSize: 14, marginBottom: 6, color: c.text },
   input: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 16,
   },
   error: {
-    color: '#c0392b',
+    color: c.danger,
     marginBottom: 12,
     textAlign: 'center',
   },
   button: {
-    backgroundColor: '#2d3436',
+    backgroundColor: c.primary,
     borderRadius: 8,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 8,
   },
   buttonDisabled: { opacity: 0.6 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  buttonText: { color: c.onPrimary, fontSize: 16, fontWeight: '600' },
   switchText: {
     textAlign: 'center',
     marginTop: 20,
-    color: '#2980b9',
+    color: c.link,
     fontSize: 14,
   },
 });

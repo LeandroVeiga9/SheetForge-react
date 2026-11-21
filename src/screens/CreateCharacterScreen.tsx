@@ -10,8 +10,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -37,6 +35,11 @@ import type {
   RuleFeature,
   SubraceSummary,
 } from '../types/rules';
+import { useStyles } from '../theme/ThemeContext';
+import ThemedTextInput from '../theme/ThemedTextInput';
+import Text from '../theme/ThemedText';
+import type { Colors } from '../theme/colors';
+import { describeSubclass } from '../utils/describeSubclass';
 
 type Method = 'standard_array' | 'point_buy' | 'manual';
 
@@ -195,6 +198,7 @@ const POINT_BUY_COST: Record<number, number> = {
 };
 
 export default function CreateCharacterScreen({ navigation }: any) {
+  const styles = useStyles(createStyles);
   const { token } = useAuth();
   const headerHeight = useHeaderHeight();
 
@@ -314,6 +318,32 @@ export default function CreateCharacterScreen({ navigation }: any) {
     () => classes.find((c) => c.id === classId) ?? null,
     [classes, classId]
   );
+  const selectedSubclass = useMemo(
+    () => selectedClass?.subclasses.find((sc) => sc.id === subclassId) ?? null,
+    [selectedClass, subclassId]
+  );
+  // Conjuração EFETIVA: a da classe (se conjuradora) ou a da subclasse escolhida
+  // (ex.: Eldritch Knight), esta só a partir do 1º nível da sua tabela (nv 3).
+  // `castingSource` é o nome de quem concede a conjuração (classe ou subclasse).
+  const casting = useMemo(() => {
+    if (selectedClass?.spellcasting) return selectedClass.spellcasting;
+    const sub = selectedSubclass?.spellcasting;
+    if (sub && sub.levels.some((l) => l.level === level)) return sub;
+    return null;
+  }, [selectedClass, selectedSubclass, level]);
+  const castingSource = selectedClass?.spellcasting
+    ? selectedClass.name
+    : (selectedSubclass?.name ?? '');
+  // Restrição de escola da subclasse (ex.: Eldritch Knight só abjuração/evocação,
+  // com algumas magias livres liberadas nos níveis 3/8/14/20). Truques não contam.
+  const schoolRule = useMemo(() => {
+    const restricted = casting?.restricted_schools ?? [];
+    if (restricted.length === 0) return null;
+    const allowedOff = (casting?.unrestricted_levels ?? []).filter((l) => l <= level).length;
+    return { restricted, allowedOff };
+  }, [casting, level]);
+  const isOffSchool = (sp: { level: number; school: string }) =>
+    !!schoolRule && sp.level > 0 && !schoolRule.restricted.includes(sp.school);
   const selectedBackground = useMemo(
     () => backgrounds.find((b) => b.id === backgroundId) ?? null,
     [backgrounds, backgroundId]
@@ -517,13 +547,13 @@ export default function CreateCharacterScreen({ navigation }: any) {
     setSpells([]);
     setSpellsError(null);
 
-    if (!selectedClass?.spellcaster) return;
+    if (!casting) return;
 
     let cancelled = false;
     setLoadingSpells(true);
     (async () => {
       try {
-        const result = await rulesService.spells(selectedClass.id);
+        const result = await rulesService.spells(casting.spell_list_class_id);
         if (!cancelled) setSpells(result);
       } catch (err) {
         if (!cancelled) {
@@ -539,7 +569,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
     return () => {
       cancelled = true;
     };
-  }, [selectedClass]);
+  }, [casting?.spell_list_class_id]);
 
   // Carrega as features de classe que exigem escolha (ex.: Fighting Style),
   // filtrando por classe e nível. Ao trocar de classe/nível, limpa as escolhas
@@ -632,12 +662,12 @@ export default function CreateCharacterScreen({ navigation }: any) {
   // Modificador do atributo de conjuração (base + ASI), usado para o limite
   // de magias preparadas (Clérigo/Druida/Paladino/Mago).
   const spellcastingModifier = useMemo(() => {
-    const ability = selectedClass?.spellcasting_ability;
+    const ability = casting?.ability;
     if (!ability) return 0;
     const key = ABILITY_BY_ABBR[ability];
     const score = (Number(scores[key]) || 0) + (asi[key] ?? 0);
     return abilityModifier(score);
-  }, [selectedClass, scores, asi]);
+  }, [casting, scores, asi]);
 
   // Bônus raciais (raça + subraça selecionada) por sigla: { str: 2, dex: 1, ... }.
   const racialBonuses = useMemo(() => {
@@ -665,7 +695,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
   //   nível de conjuração (metade p/ half caster, mínimo 1);
   // - maxSpellLevel: maior nível de magia disponível.
   const spellLimits = useMemo(() => {
-    const sc = selectedClass?.spellcasting;
+    const sc = casting;
     if (!sc) return null;
     const row = sc.levels.find((l) => l.level === level);
     const cantrips = row?.cantrips_known ?? 0;
@@ -679,7 +709,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
       spellsLimit = row?.spells_known ?? 0;
     }
     return { cantrips, spells: spellsLimit, maxSpellLevel, prepared: sc.prepared };
-  }, [selectedClass, level, spellcastingModifier]);
+  }, [casting, level, spellcastingModifier]);
 
   // Contagem atual de truques e magias (nível>=1) selecionados.
   const selectedSpellCounts = useMemo(() => {
@@ -924,7 +954,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
     }
 
     // Magias: respeita truques, magias (conhecidas/preparadas) e nível máximo.
-    if (selectedClass?.spellcaster && spellLimits) {
+    if (casting && spellLimits) {
       if (selectedSpellCounts.cantrips > spellLimits.cantrips) {
         return `Você escolheu ${selectedSpellCounts.cantrips} truque(s), mas o limite é ${spellLimits.cantrips}.`;
       }
@@ -938,6 +968,22 @@ export default function CreateCharacterScreen({ navigation }: any) {
       });
       if (invalidLevel) {
         return `Há magias acima do nível máximo disponível (${spellLimits.maxSpellLevel}).`;
+      }
+      // Subclasse com restrição de escola (Eldritch Knight): só algumas magias
+      // (nível >= 1) podem ser de fora das escolas permitidas.
+      if (casting.restricted_schools && casting.restricted_schools.length > 0) {
+        const allowedOff = (casting.unrestricted_levels ?? []).filter((l) => l <= level).length;
+        const offSchool = selectedSpellIds.filter((id) => {
+          const spell = spells.find((s) => s.id === id);
+          return (
+            !!spell &&
+            spell.level > 0 &&
+            !casting.restricted_schools!.includes(spell.school)
+          );
+        }).length;
+        if (offSchool > allowedOff) {
+          return `${castingSource}: no máximo ${allowedOff} magia(s) podem ser de fora das escolas ${casting.restricted_schools.join(' e ')}.`;
+        }
       }
     }
 
@@ -993,7 +1039,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
       asi_intelligence: asi.intelligence,
       asi_wisdom: asi.wisdom,
       asi_charisma: asi.charisma,
-      spell_ids: selectedClass?.spellcaster ? selectedSpellIds : [],
+      spell_ids: casting ? selectedSpellIds : [],
       feat_ids: selectedFeatIds,
       skill_ids: selectedSkillIds,
       language_ids: selectedLanguageIds,
@@ -1047,7 +1093,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
         keyboardDismissMode="interactive"
       >
       <Text style={styles.label}>Nome</Text>
-      <TextInput
+      <ThemedTextInput
         style={styles.input}
         value={name}
         onChangeText={setName}
@@ -1091,7 +1137,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
       </View>
 
       <Text style={styles.label}>Nível</Text>
-      <TextInput
+      <ThemedTextInput
         style={styles.levelInput}
         value={levelText}
         onChangeText={changeLevelText}
@@ -1210,12 +1256,40 @@ export default function CreateCharacterScreen({ navigation }: any) {
             onClear={() => setSubclassId(null)}
             disabled={submitting}
           />
+          {selectedSubclass && (
+            <>
+              <Pressable
+                style={styles.descToggle}
+                onPress={() => toggleInfo('subclass')}
+              >
+                <Text style={styles.descToggleText}>
+                  {expandedInfo === 'subclass' ? 'Ocultar detalhes' : 'Ver detalhes'}
+                </Text>
+                <Text style={styles.chevron}>
+                  {expandedInfo === 'subclass' ? '▾' : '▸'}
+                </Text>
+              </Pressable>
+              {expandedInfo === 'subclass' && (
+                <Text style={styles.description}>
+                  {describeSubclass(selectedSubclass)}
+                </Text>
+              )}
+            </>
+          )}
         </>
       )}
 
-      {selectedClass?.spellcaster && (
+      {casting && (
         <>
-          <Text style={styles.label}>Magias de {selectedClass.name}</Text>
+          <Text style={styles.label}>Magias de {castingSource}</Text>
+          {casting.restricted_schools && casting.restricted_schools.length > 0 && (
+            <Text style={styles.helper}>
+              Escolas: a maioria das magias deve ser de{' '}
+              {casting.restricted_schools.join(' ou ')}. Livres (qualquer escola):{' '}
+              {(casting.unrestricted_levels ?? []).filter((l) => l <= level).length}.
+              Truques não têm restrição.
+            </Text>
+          )}
           {loadingSpells && <ActivityIndicator style={{ marginTop: 8 }} />}
           {spellsError && <Text style={styles.error}>{spellsError}</Text>}
           {!loadingSpells && !spellsError && spells.length === 0 && (
@@ -1292,12 +1366,21 @@ export default function CreateCharacterScreen({ navigation }: any) {
                     const taken = new Set(
                       selectedLeveledIds.filter((_, j) => j !== i)
                     );
+                    // Magias de fora da escola só ficam disponíveis enquanto houver
+                    // cota "livre" (as outras vagas já ocupadas contam).
+                    const othersOffSchool = selectedLeveledIds.filter((id, j) => {
+                      if (j === i) return false;
+                      const sp = spells.find((x) => x.id === id);
+                      return !!sp && isOffSchool(sp);
+                    }).length;
+                    const freeQuotaLeft = !schoolRule || othersOffSchool < schoolRule.allowedOff;
                     const options = spells
                       .filter(
                         (s) =>
                           s.level > 0 &&
                           s.level <= spellLimits.maxSpellLevel &&
-                          !taken.has(s.id)
+                          !taken.has(s.id) &&
+                          (freeQuotaLeft || !isOffSchool(s))
                       )
                       .map((s) => ({
                         id: s.id,
@@ -1634,7 +1717,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
                   </Text>
                 )}
               </View>
-              <TextInput
+              <ThemedTextInput
                 style={styles.abilityInput}
                 value={scores[a]}
                 onChangeText={(v) => setScore(a, v)}
@@ -1806,7 +1889,7 @@ export default function CreateCharacterScreen({ navigation }: any) {
         ))}
       </View>
 
-      <TextInput
+      <ThemedTextInput
         style={[styles.input, { marginTop: 10 }]}
         value={equipmentQuery}
         onChangeText={setEquipmentQuery}
@@ -1871,6 +1954,7 @@ function Chip({
   onPress: () => void;
   disabled?: boolean;
 }) {
+  const styles = useStyles(createStyles);
   return (
     <Pressable
       style={[
@@ -1916,6 +2000,7 @@ function Dropdown({
   onClear?: () => void;
   disabled?: boolean;
 }) {
+  const styles = useStyles(createStyles);
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.id === value) ?? null;
 
@@ -1984,20 +2069,20 @@ function Dropdown({
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: '#fff' },
-  container: { flex: 1, backgroundColor: '#fff' },
+const createStyles = (c: Colors) => StyleSheet.create({
+  flex: { flex: 1, backgroundColor: c.bg },
+  container: { flex: 1, backgroundColor: c.bg },
   content: { padding: 20, paddingBottom: 120 },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: c.bg,
   },
-  label: { fontSize: 14, fontWeight: '600', marginTop: 20, marginBottom: 8, color: '#333' },
+  label: { fontSize: 14, fontWeight: '600', marginTop: 20, marginBottom: 8, color: c.text },
   input: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -2006,27 +2091,27 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   select: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#fff',
+    backgroundColor: c.bg,
   },
   selectDisabled: { opacity: 0.6 },
-  selectValue: { fontSize: 16, color: '#333' },
-  selectPlaceholder: { fontSize: 16, color: '#999' },
-  selectCaret: { fontSize: 14, color: '#777' },
+  selectValue: { fontSize: 16, color: c.text },
+  selectPlaceholder: { fontSize: 16, color: c.textMuted },
+  selectCaret: { fontSize: 14, color: c.textMuted },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     padding: 24,
   },
   modalSheet: {
-    backgroundColor: '#fff',
+    backgroundColor: c.bg,
     borderRadius: 12,
     maxHeight: '70%',
     overflow: 'hidden',
@@ -2038,37 +2123,37 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 18,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#eee',
+    borderBottomColor: c.border,
   },
-  optionRowSelected: { backgroundColor: '#f1f6fb' },
-  optionText: { fontSize: 16, color: '#333' },
-  optionTextSelected: { color: '#2980b9', fontWeight: '700' },
-  optionCheck: { fontSize: 16, color: '#2980b9', fontWeight: '700' },
+  optionRowSelected: { backgroundColor: c.linkSoft },
+  optionText: { fontSize: 16, color: c.text },
+  optionTextSelected: { color: c.link, fontWeight: '700' },
+  optionCheck: { fontSize: 16, color: c.link, fontWeight: '700' },
   clearRow: {
     paddingVertical: 14,
     alignItems: 'center',
-    backgroundColor: '#fafafa',
+    backgroundColor: c.surface,
   },
-  clearText: { color: '#c0392b', fontWeight: '600' },
+  clearText: { color: c.danger, fontWeight: '600' },
   chip: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 20,
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
-  chipSelected: { backgroundColor: '#2d3436', borderColor: '#2d3436' },
-  chipDisabled: { backgroundColor: '#f1f2f6', borderColor: '#eee' },
-  chipText: { color: '#333', fontSize: 14 },
-  chipTextSelected: { color: '#fff' },
-  chipTextDisabled: { color: '#bbb' },
+  chipSelected: { backgroundColor: c.primary, borderColor: c.primary },
+  chipDisabled: { backgroundColor: c.surfaceAlt, borderColor: c.border },
+  chipText: { color: c.text, fontSize: 14 },
+  chipTextSelected: { color: c.onPrimary },
+  chipTextDisabled: { color: c.textDisabled },
   abilityRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
   },
-  abilityLabel: { fontSize: 15, color: '#333' },
+  abilityLabel: { fontSize: 15, color: c.text },
   abilityHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2078,40 +2163,40 @@ const styles = StyleSheet.create({
   modifier: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#2980b9',
+    color: c.link,
     minWidth: 32,
     textAlign: 'center',
   },
-  asiFinal: { fontSize: 13, color: '#2980b9', fontWeight: '700' },
+  asiFinal: { fontSize: 13, color: c.link, fontWeight: '700' },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   avatarPicker: {
     width: 88,
     height: 88,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: '#f8f8f8',
+    backgroundColor: c.surface,
   },
   avatarImage: { width: '100%', height: '100%' },
-  avatarPlaceholder: { fontSize: 32, color: '#999' },
+  avatarPlaceholder: { fontSize: 32, color: c.textMuted },
   avatarActions: { flex: 1, gap: 8 },
   avatarBtn: {
     borderWidth: 1,
-    borderColor: '#2d3436',
+    borderColor: c.primary,
     borderRadius: 8,
     paddingVertical: 10,
     alignItems: 'center',
   },
-  avatarBtnText: { color: '#2d3436', fontWeight: '600' },
-  avatarBtnGhost: { borderColor: '#c0392b' },
-  avatarBtnGhostText: { color: '#c0392b', fontWeight: '600' },
+  avatarBtnText: { color: c.text, fontWeight: '600' },
+  avatarBtnGhost: { borderColor: c.danger },
+  avatarBtnGhostText: { color: c.danger, fontWeight: '600' },
   levelInput: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -2123,7 +2208,7 @@ const styles = StyleSheet.create({
   spellGroupTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#555',
+    color: c.textSecondary,
     marginBottom: 8,
   },
   spellSlot: { marginBottom: 10 },
@@ -2134,14 +2219,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 4,
   },
-  descToggleText: { fontSize: 13, color: '#2980b9', fontWeight: '600' },
-  chevron: { fontSize: 13, color: '#999' },
+  descToggleText: { fontSize: 13, color: c.link, fontWeight: '600' },
+  chevron: { fontSize: 13, color: c.textMuted },
   featRow: {
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: c.border,
     borderRadius: 8,
     marginBottom: 8,
-    backgroundColor: '#fafafa',
+    backgroundColor: c.surface,
   },
   featHeader: {
     flexDirection: 'row',
@@ -2151,56 +2236,56 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   featHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  featName: { fontSize: 14, fontWeight: '600', color: '#2d3436', flex: 1 },
-  featRemove: { fontSize: 15, color: '#c0392b', fontWeight: '700' },
-  helper: { fontSize: 13, color: '#666', marginBottom: 12 },
+  featName: { fontSize: 14, fontWeight: '600', color: c.text, flex: 1 },
+  featRemove: { fontSize: 15, color: c.danger, fontWeight: '700' },
+  helper: { fontSize: 13, color: c.textMuted, marginBottom: 12 },
   description: {
     fontSize: 13,
-    color: '#555',
+    color: c.textSecondary,
     lineHeight: 19,
     marginTop: 8,
     padding: 10,
-    backgroundColor: '#f7f8fa',
+    backgroundColor: c.surface,
     borderRadius: 8,
   },
-  helperError: { color: '#c0392b', fontWeight: '700' },
+  helperError: { color: c.danger, fontWeight: '700' },
   arrayAbilityBlock: { marginBottom: 14 },
   arrayValues: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   valueChip: {
     minWidth: 40,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingVertical: 6,
     paddingHorizontal: 10,
   },
-  valueChipSelected: { backgroundColor: '#2d3436', borderColor: '#2d3436' },
-  valueChipBlocked: { backgroundColor: '#f1f2f6', borderColor: '#eee' },
-  valueChipText: { fontSize: 15, color: '#333' },
-  valueChipTextSelected: { color: '#fff', fontWeight: '700' },
-  valueChipTextBlocked: { color: '#ccc' },
+  valueChipSelected: { backgroundColor: c.primary, borderColor: c.primary },
+  valueChipBlocked: { backgroundColor: c.surfaceAlt, borderColor: c.border },
+  valueChipText: { fontSize: 15, color: c.text },
+  valueChipTextSelected: { color: c.onPrimary, fontWeight: '700' },
+  valueChipTextBlocked: { color: c.textDisabled },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepBtn: {
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#2d3436',
+    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepBtnDisabled: { backgroundColor: '#dfe6e9' },
-  stepBtnText: { color: '#fff', fontSize: 20, fontWeight: '700' },
+  stepBtnDisabled: { backgroundColor: c.surfaceAlt },
+  stepBtnText: { color: c.onPrimary, fontSize: 20, fontWeight: '700' },
   stepValue: {
     minWidth: 28,
     textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
-    color: '#333',
+    color: c.text,
   },
   abilityInput: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: c.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -2208,14 +2293,14 @@ const styles = StyleSheet.create({
     width: 64,
     textAlign: 'center',
   },
-  error: { color: '#c0392b', marginTop: 16, textAlign: 'center' },
+  error: { color: c.danger, marginTop: 16, textAlign: 'center' },
   submit: {
-    backgroundColor: '#2d3436',
+    backgroundColor: c.primary,
     borderRadius: 10,
     paddingVertical: 16,
     alignItems: 'center',
     marginTop: 28,
   },
   submitDisabled: { opacity: 0.6 },
-  submitText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  submitText: { color: c.onPrimary, fontSize: 16, fontWeight: '700' },
 });

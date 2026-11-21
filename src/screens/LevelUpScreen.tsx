@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
@@ -13,6 +12,10 @@ import { rulesService } from '../services/rulesService';
 import { ApiError } from '../services/apiClient';
 import type { Character } from '../types/character';
 import type { CharacterClass, Feat, RuleFeature, Spell } from '../types/rules';
+import { useStyles } from '../theme/ThemeContext';
+import type { Colors } from '../theme/colors';
+import { describeSubclass } from '../utils/describeSubclass';
+import Text from '../theme/ThemedText';
 
 type Method = 'standard_array' | 'point_buy' | 'manual';
 
@@ -51,6 +54,7 @@ function abilityModifier(value: number): number {
 }
 
 export default function LevelUpScreen({ route, navigation }: any) {
+  const styles = useStyles(createStyles);
   const { token } = useAuth();
   const characterId: number = route.params.characterId;
 
@@ -69,6 +73,7 @@ export default function LevelUpScreen({ route, navigation }: any) {
   const [asi, setAsi] = useState<Record<string, number>>({});
   const [selectedFeatId, setSelectedFeatId] = useState<number | null>(null);
   const [expandedFeatId, setExpandedFeatId] = useState<number | null>(null);
+  const [showSubclassInfo, setShowSubclassInfo] = useState(false);
   const [subclassId, setSubclassId] = useState<number | null>(null);
   const [newSpellIds, setNewSpellIds] = useState<number[]>([]);
   const [newFeatureOptionIds, setNewFeatureOptionIds] = useState<number[]>([]);
@@ -94,9 +99,6 @@ export default function LevelUpScreen({ route, navigation }: any) {
         ]);
         setFeats(ft);
         setNewFeatures(fes);
-        if (cls?.spellcaster) {
-          setSpells(await rulesService.spells(cls.id));
-        }
       } catch (err) {
         setLoadError(
           err instanceof ApiError ? err.message : 'Erro ao carregar personagem.'
@@ -119,18 +121,62 @@ export default function LevelUpScreen({ route, navigation }: any) {
     return klass.subclasses.length > 0 && character.subclass_id == null;
   }, [klass, character]);
 
+  // Subclasse atualmente escolhida (para exibir a descrição).
+  const selectedSubclassInfo = useMemo(
+    () => klass?.subclasses.find((sc) => sc.id === subclassId) ?? null,
+    [klass, subclassId]
+  );
+
+  // Subclasse em vigor neste level up: a já escolhida pelo personagem ou a que
+  // está sendo escolhida agora.
+  const effectiveSubclass = useMemo(() => {
+    if (!klass || !character) return null;
+    const id = character.subclass_id ?? subclassId;
+    return klass.subclasses.find((sc) => sc.id === id) ?? null;
+  }, [klass, character, subclassId]);
+
+  // Conjuração EFETIVA no NOVO nível: a da classe (se conjuradora) ou a da
+  // subclasse (ex.: Eldritch Knight), que só vale a partir do 1º nível da sua
+  // tabela (nv 3) — antes disso a seção de magias não aparece.
+  const casting = useMemo(() => {
+    if (klass?.spellcasting) return klass.spellcasting;
+    const sub = effectiveSubclass?.spellcasting;
+    if (sub && sub.levels.some((l) => l.level === newLevel)) return sub;
+    return null;
+  }, [klass, effectiveSubclass, newLevel]);
+
+  // Carrega a lista de magias da fonte de conjuração (classe ou a de origem da subclasse).
+  useEffect(() => {
+    if (!casting) {
+      setSpells([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await rulesService.spells(casting.spell_list_class_id);
+        if (!cancelled) setSpells(list);
+      } catch {
+        if (!cancelled) setSpells([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [casting?.spell_list_class_id]);
+
   // Modificador do atributo de conjuração considerando os valores atuais.
   const spellcastingMod = useMemo(() => {
-    if (!klass?.spellcasting || !character) return 0;
-    const key = ABILITY_BY_ABBR[klass.spellcasting.ability];
+    if (!casting || !character) return 0;
+    const key = ABILITY_BY_ABBR[casting.ability];
     const base = (character.ability_scores as any)[key] ?? 0;
     const asiBonus = (character.asi_scores as any)[key] ?? 0;
     return abilityModifier(base + asiBonus);
-  }, [klass, character]);
+  }, [casting, character]);
 
   // Limite de magias no NOVO nível (reaproveita regra de prepared/known).
   const spellLimits = useMemo(() => {
-    const sc = klass?.spellcasting;
+    const sc = casting;
     if (!sc) return null;
     const row = sc.levels.find((l) => l.level === newLevel);
     const cantrips = row?.cantrips_known ?? 0;
@@ -143,7 +189,7 @@ export default function LevelUpScreen({ route, navigation }: any) {
       spellsLimit = row?.spells_known ?? 0;
     }
     return { cantrips, spells: spellsLimit, maxSpellLevel, prepared: sc.prepared };
-  }, [klass, newLevel, spellcastingMod]);
+  }, [casting, newLevel, spellcastingMod]);
 
   // Features novas que exigem escolha e que aparecem exatamente no novo nível.
   const newSelectableFeatures = useMemo(
@@ -200,6 +246,7 @@ export default function LevelUpScreen({ route, navigation }: any) {
   function toggleNewSpell(spell: Spell) {
     setNewSpellIds((prev) => {
       if (prev.includes(spell.id)) return prev.filter((x) => x !== spell.id);
+      if (isOffSchool(spell) && offSchoolLeft <= 0) return prev;
       const chosenCantrips = prev.filter(
         (id) => spells.find((s) => s.id === id)?.level === 0
       ).length;
@@ -222,6 +269,28 @@ export default function LevelUpScreen({ route, navigation }: any) {
       return next;
     });
   }
+
+  // Restrição de escola da subclasse (Eldritch Knight): das magias (nível >= 1),
+  // só `allowedOff` podem ser de fora das escolas permitidas (1 no nv 3, +1 nos
+  // níveis 8/14/20). `offLeft` = quantas ainda podem ser escolhidas AGORA.
+  const schoolRule = useMemo(() => {
+    const restricted = casting?.restricted_schools ?? [];
+    if (!casting || restricted.length === 0 || !character) return null;
+    const allowedOff = (casting.unrestricted_levels ?? []).filter((l) => l <= newLevel).length;
+    const existingOff = character.spells.filter(
+      (sp) => sp.level > 0 && !restricted.includes(sp.school ?? '')
+    ).length;
+    return { restricted, allowedOff, existingOff };
+  }, [casting, character, newLevel]);
+  const newOffSchoolCount = newSpellIds.filter((id) => {
+    const sp = spells.find((x) => x.id === id);
+    return !!schoolRule && !!sp && sp.level > 0 && !schoolRule.restricted.includes(sp.school);
+  }).length;
+  const offSchoolLeft = schoolRule
+    ? Math.max(schoolRule.allowedOff - schoolRule.existingOff - newOffSchoolCount, 0)
+    : Infinity;
+  const isOffSchool = (sp: Spell) =>
+    !!schoolRule && sp.level > 0 && !schoolRule.restricted.includes(sp.school);
 
   // Novas magias disponíveis (agrupadas por nível), respeitando nível máximo e
   // excluindo as já conhecidas.
@@ -471,6 +540,24 @@ export default function LevelUpScreen({ route, navigation }: any) {
               </Pressable>
             ))}
           </View>
+          {selectedSubclassInfo && (
+            <>
+              <Pressable
+                style={styles.subclassToggle}
+                onPress={() => setShowSubclassInfo((v) => !v)}
+              >
+                <Text style={styles.featToggle}>
+                  {showSubclassInfo ? 'Ocultar detalhes' : 'Ver detalhes'}
+                </Text>
+                <Text style={styles.featToggle}>{showSubclassInfo ? '▾' : '▸'}</Text>
+              </Pressable>
+              {showSubclassInfo && (
+                <Text style={styles.featDesc}>
+                  {describeSubclass(selectedSubclassInfo)}
+                </Text>
+              )}
+            </>
+          )}
         </View>
       )}
 
@@ -508,16 +595,24 @@ export default function LevelUpScreen({ route, navigation }: any) {
         );
       })}
 
-      {klass.spellcaster && (spellRoom.cantrips > 0 || spellRoom.leveled > 0) && (
+      {casting && (spellRoom.cantrips > 0 || spellRoom.leveled > 0) && (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>
             Novas magias (truques: {spellRoom.cantrips}, magias: {spellRoom.leveled})
           </Text>
+          {schoolRule && (
+            <Text style={styles.helper}>
+              Escolas: a maioria das magias deve ser de {schoolRule.restricted.join(' ou ')}.
+              Livres (qualquer escola) restantes: {offSchoolLeft}. Truques não têm restrição.
+            </Text>
+          )}
           {availableSpellsByLevel.map(([lvl, list]) => (
             <View key={lvl} style={{ marginTop: 8 }}>
               <Text style={styles.helper}>{lvl === 0 ? 'Truques' : `Nível ${lvl}`}</Text>
               <View style={styles.chips}>
-                {list.map((s) => (
+                {list
+                  .filter((s) => newSpellIds.includes(s.id) || !isOffSchool(s) || offSchoolLeft > 0)
+                  .map((s) => (
                   <Pressable
                     key={s.id}
                     style={[styles.chip, newSpellIds.includes(s.id) && styles.chipOn]}
@@ -542,7 +637,7 @@ export default function LevelUpScreen({ route, navigation }: any) {
       {!grantsAsi &&
         !subclassUnlocked &&
         newSelectableFeatures.length === 0 &&
-        !(klass.spellcaster && (spellRoom.cantrips > 0 || spellRoom.leveled > 0)) && (
+        !(casting && (spellRoom.cantrips > 0 || spellRoom.leveled > 0)) && (
           <Text style={styles.helper}>
             Nenhuma escolha necessária neste nível. As novas características de classe
             são aplicadas automaticamente.
@@ -566,51 +661,51 @@ export default function LevelUpScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
+const createStyles = (c: Colors) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: c.bg },
   content: { padding: 20, paddingBottom: 60 },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: c.bg,
     padding: 20,
   },
-  title: { fontSize: 20, fontWeight: '700', color: '#2d3436', marginBottom: 16 },
+  title: { fontSize: 20, fontWeight: '700', color: c.text, marginBottom: 16 },
   section: { marginBottom: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#333', marginBottom: 10 },
-  helper: { fontSize: 13, color: '#666', marginBottom: 8 },
-  body: { fontSize: 15, color: '#555', textAlign: 'center' },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: c.text, marginBottom: 10 },
+  helper: { fontSize: 13, color: c.textMuted, marginBottom: 8 },
+  body: { fontSize: 15, color: c.textSecondary, textAlign: 'center' },
   toggleRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   toggle: {
     flex: 1,
     paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: c.borderStrong,
     alignItems: 'center',
-    backgroundColor: '#fafafa',
+    backgroundColor: c.surface,
   },
-  toggleOn: { backgroundColor: '#8e44ad', borderColor: '#8e44ad' },
-  toggleText: { fontSize: 14, fontWeight: '600', color: '#333' },
-  toggleTextOn: { color: '#fff' },
+  toggleOn: { backgroundColor: c.accent, borderColor: c.accent },
+  toggleText: { fontSize: 14, fontWeight: '600', color: c.text },
+  toggleTextOn: { color: c.onPrimary },
   abilityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 6,
   },
-  abilityLabel: { fontSize: 14, color: '#333' },
+  abilityLabel: { fontSize: 14, color: c.text },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#2d3436',
+    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  stepBtnText: { color: c.onPrimary, fontSize: 18, fontWeight: '700' },
   stepValue: { fontSize: 16, fontWeight: '700', minWidth: 34, textAlign: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
@@ -618,20 +713,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#ddd',
-    backgroundColor: '#fafafa',
+    borderColor: c.borderStrong,
+    backgroundColor: c.surface,
   },
-  chipOn: { backgroundColor: '#8e44ad', borderColor: '#8e44ad' },
-  chipText: { fontSize: 14, color: '#333' },
-  chipTextOn: { color: '#fff' },
+  chipOn: { backgroundColor: c.accent, borderColor: c.accent },
+  chipText: { fontSize: 14, color: c.text },
+  chipTextOn: { color: c.onPrimary },
   featRow: {
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: c.border,
     borderRadius: 8,
     marginBottom: 8,
-    backgroundColor: '#fafafa',
+    backgroundColor: c.surface,
   },
-  featRowOn: { borderColor: '#8e44ad', backgroundColor: '#f3e9f8' },
+  featRowOn: { borderColor: c.accent, backgroundColor: c.accentSoft },
   featHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -639,24 +734,30 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
   },
-  featRadio: { fontSize: 16, color: '#8e44ad' },
-  featName: { flex: 1, fontSize: 14, fontWeight: '600', color: '#2d3436' },
-  featToggle: { fontSize: 13, color: '#2980b9', fontWeight: '600' },
+  featRadio: { fontSize: 16, color: c.accent },
+  featName: { flex: 1, fontSize: 14, fontWeight: '600', color: c.text },
+  featToggle: { fontSize: 13, color: c.link, fontWeight: '600' },
+  subclassToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+  },
   featDesc: {
     fontSize: 13,
-    color: '#555',
+    color: c.textSecondary,
     lineHeight: 19,
     paddingHorizontal: 12,
     paddingBottom: 10,
   },
-  error: { color: '#c0392b', marginTop: 8, marginBottom: 8 },
+  error: { color: c.danger, marginTop: 8, marginBottom: 8 },
   confirm: {
-    backgroundColor: '#8e44ad',
+    backgroundColor: c.accent,
     borderRadius: 10,
     paddingVertical: 16,
     alignItems: 'center',
     marginTop: 12,
   },
   confirmDisabled: { opacity: 0.6 },
-  confirmText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  confirmText: { color: c.onPrimary, fontSize: 16, fontWeight: '700' },
 });

@@ -5,7 +5,6 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -13,8 +12,14 @@ import { useAuth } from '../context/AuthContext';
 import { characterService } from '../services/characterService';
 import { ApiError } from '../services/apiClient';
 import type { Character } from '../types/character';
+import { useStyles, useTheme } from '../theme/ThemeContext';
+import type { Colors } from '../theme/colors';
+import Text from '../theme/ThemedText';
+import ThemeToggle from '../theme/ThemeToggle';
 
 export default function HomeScreen() {
+  const styles = useStyles(createStyles);
+  const { colors } = useTheme();
   const navigation = useNavigation<any>();
   const { user, token, logout } = useAuth();
 
@@ -82,9 +87,12 @@ export default function HomeScreen() {
         <View>
           <Text style={styles.greeting}>Olá, {user?.name}</Text>
         </View>
-        <Pressable onPress={logout} hitSlop={8}>
-          <Text style={styles.logout}>Sair</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <ThemeToggle />
+          <Pressable onPress={logout} hitSlop={8}>
+            <Text style={styles.logout}>Sair</Text>
+          </Pressable>
+        </View>
       </View>
 
       <Pressable style={styles.createButton} onPress={handleCreateCharacter}>
@@ -111,7 +119,11 @@ export default function HomeScreen() {
             characters.length === 0 ? styles.emptyWrapper : styles.listContent
           }
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.textMuted}
+            />
           }
           ListEmptyComponent={
             <Text style={styles.empty}>
@@ -124,41 +136,42 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff', paddingTop: 60, paddingHorizontal: 20 },
+const createStyles = (c: Colors) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: c.bg, paddingTop: 60, paddingHorizontal: 20 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 24,
   },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   greeting: { fontSize: 20, fontWeight: 'bold' },
-  email: { fontSize: 13, color: '#777' },
-  logout: { color: '#c0392b', fontSize: 14, fontWeight: '600' },
+  email: { fontSize: 13, color: c.textMuted },
+  logout: { color: c.danger, fontSize: 14, fontWeight: '600' },
   createButton: {
-    backgroundColor: '#2d3436',
+    backgroundColor: c.primary,
     borderRadius: 10,
     paddingVertical: 16,
     alignItems: 'center',
     marginBottom: 24,
   },
-  createButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  sectionTitle: { fontSize: 16, fontWeight: '600', marginBottom: 12, color: '#333' },
+  createButtonText: { color: c.onPrimary, fontSize: 16, fontWeight: '700' },
+  sectionTitle: { fontSize: 16, fontWeight: '600', marginBottom: 12, color: c.text },
   loading: { marginTop: 40 },
   center: { alignItems: 'center', marginTop: 40 },
-  error: { color: '#c0392b', marginBottom: 12, textAlign: 'center' },
-  retry: { color: '#2980b9', fontWeight: '600' },
+  error: { color: c.danger, marginBottom: 12, textAlign: 'center' },
+  retry: { color: c.link, fontWeight: '600' },
   listContent: { paddingBottom: 24 },
   emptyWrapper: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
-  empty: { color: '#999', textAlign: 'center', fontSize: 15 },
+  empty: { color: c.textMuted, textAlign: 'center', fontSize: 15 },
   card: {
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: c.border,
     borderRadius: 10,
     padding: 16,
     marginBottom: 12,
-    backgroundColor: '#fafafa',
+    backgroundColor: c.surface,
   },
   cardName: { fontSize: 17, fontWeight: '600' },
-  cardMeta: { fontSize: 13, color: '#777', marginTop: 4 },
+  cardMeta: { fontSize: 13, color: c.textMuted, marginTop: 4 },
 });

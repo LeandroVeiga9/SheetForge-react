@@ -43,6 +43,10 @@ export interface Resource {
   name: string;
   max: number | string;
   note: string | null;
+  // Descanso que recupera o recurso: "short" (curto ou longo) ou "long" (só longo).
+  recharge: 'short' | 'long';
+  // false = valor passivo/ilimitado (ex.: Dano de Fúria): não tem controle de gasto.
+  trackable: boolean;
 }
 
 export interface DerivedStats {
@@ -55,6 +59,8 @@ export interface DerivedStats {
   spell_save_dc: number | null;
   spell_attack_bonus: number | null;
   spell_slots: Record<string, number>;
+  // Descanso que recarrega os espaços de magia ("short" só no Warlock).
+  spell_slots_recharge: 'short' | 'long';
   cantrips_known: number | null;
   saving_throws: Record<string, SavingThrow>;
   skills: DerivedSkill[];
@@ -136,6 +142,13 @@ export interface Character {
   temp_hp: number;
   death_save_successes: number;
   death_save_failures: number;
+  // Moedas: cobre (bronze), prata e ouro.
+  copper: number;
+  silver: number;
+  gold: number;
+  // GASTO (não o restante): restante = derived máximo − gasto. Só chaves com gasto > 0.
+  resources_spent: Record<string, number>;
+  spell_slots_spent: Record<string, number>;
   spell_ids: number[];
   spells: CharacterSpell[];
   feat_ids: number[];
